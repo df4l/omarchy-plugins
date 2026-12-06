@@ -1,0 +1,27 @@
+#!/bin/bash
+# One-time system setup for the NAS bar widget: installs nfs-utils, the
+# root-owned mount helper, and a sudoers rule so the bar can mount without
+# a password prompt.
+set -euo pipefail
+
+if [[ $EUID -ne 0 ]]; then
+  exec sudo "$0" "$@"
+fi
+
+user="${SUDO_USER:-}"
+[[ -z $user && -n ${PKEXEC_UID:-} ]] && user="$(id -un "$PKEXEC_UID")"
+[[ -n $user ]] || { echo "Run this through sudo or pkexec as your desktop user" >&2; exit 1; }
+
+dir="$(cd "$(dirname "$0")" && pwd)"
+
+pacman -S --needed --noconfirm nfs-utils
+install -o root -g root -m 0755 "$dir/nas-nfs" /usr/local/bin/nas-nfs
+mkdir -p /mnt/nas
+
+rule="$(mktemp)"
+echo "$user ALL=(root) NOPASSWD: /usr/local/bin/nas-nfs" > "$rule"
+visudo -cf "$rule" >/dev/null
+install -o root -g root -m 0440 "$rule" /etc/sudoers.d/nas-nfs
+rm -f "$rule"
+
+echo "NAS widget setup done for $user"

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "alex.accents",
+  "name": "Accents",
+  "version": "1.0.0",
+  "author": "alex",
+  "license": "MIT",
+  "description": "Chercher et taper les caractères spéciaux français (é, Ç, œ, «, …), sur le modèle du sélecteur d'emojis.",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Accents.qml" }
+}

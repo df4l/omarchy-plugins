@@ -1,0 +1,30 @@
+#!/bin/bash
+# Inserts a character into the focused window.
+#
+# Journal is a GLFW app under XWayland: GLFW builds its key table once at startup
+# and ignores the temporary keymap wtype uploads, so every wtype key reaches it as
+# Escape. Hyprland-injected keys use the real keymap, and Journal pastes on Ctrl+V.
+
+character="${1:-}"
+[[ -n $character ]] || exit
+
+class=$(hyprctl activewindow -j | jq -r '.class // ""')
+
+if [[ $class != "Journal" ]]; then
+  exec "${OMARCHY_PATH:-/usr/share/omarchy}/bin/omarchy-menu-emoji-insert" "$character"
+fi
+
+send_key() {
+  hyprctl dispatch "hl.dsp.send_key_state({ mods = \"CTRL\", key = \"V\", state = \"$1\" })" >/dev/null
+}
+
+printf '%s' "$character" | wl-copy --type text/plain --sensitive --foreground &
+copy_pid=$!
+
+sleep 0.15
+send_key down
+sleep 0.05
+send_key up
+sleep 0.2
+
+kill "$copy_pid" 2>/dev/null || true

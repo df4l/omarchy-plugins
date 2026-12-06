@@ -1,0 +1,74 @@
+#!/bin/bash
+# Démarre/arrête l'enregistrement (image + son du bureau) de la fenêtre
+# "VR View" de SteamVR. L'arrêt et la finalisation passent par
+# `omarchy screenrecord --stop-recording`.
+
+[[ -f ~/.config/user-dirs.dirs ]] && source ~/.config/user-dirs.dirs
+OUTPUT_DIR="${OMARCHY_SCREENRECORD_DIR:-${XDG_VIDEOS_DIR:-$HOME/Videos}}"
+RECORDING_FILE="/tmp/omarchy-screenrecord-filename"
+
+if pgrep -f "^gpu-screen-recorder" >/dev/null; then
+  exec omarchy screenrecord --stop-recording
+fi
+
+VRCMD="$HOME/.local/share/Steam/steamapps/common/SteamVR/bin/linux64/vrcmd"
+PICK_FLAG="${XDG_RUNTIME_DIR:-/tmp}/alex.vr-menu.pick-vr-view"
+
+vr_view_open() {
+  hyprctl clients -j | jq -e 'any(.[]; .mapped and (.title | test("^(VR View|Vue VR)"; "i")))' >/dev/null
+}
+
+# Fenêtre absente : on demande à SteamVR de l'afficher (réglage
+# steamvr.showMirrorView), puis on attend qu'elle apparaisse.
+if ! vr_view_open; then
+  "$VRCMD" --set-settings-bool steamvr.showMirrorView 0 &>/dev/null
+  "$VRCMD" --set-settings-bool steamvr.showMirrorView 1 &>/dev/null
+  for _ in {1..25}; do
+    sleep 0.2
+    vr_view_open && break
+  done
+fi
+
+if ! vr_view_open; then
+  omarchy-notification-send -u critical -t 5000 "Vue VR introuvable" \
+    "Ouvre la fenêtre « Afficher la vue VR » dans SteamVR."
+  exit 1
+fi
+
+# Capture de la fenêtre elle-même via le portail : elle reste filmée même si
+# on change de workspace. Pas de token de restauration : il ne retient que la
+# classe « vrmonitor », commune à plusieurs fenêtres. Le drapeau demande à
+# bin/vr-share-picker (voir ~/.config/hypr/xdph.conf) de choisir par le titre.
+# Le son du jeu sort sur la sortie virtuelle du casque (Steam Link), pas sur le
+# bureau : on enregistre son monitor, avec repli sur la sortie par défaut.
+audio=default_output
+pactl list short sinks | grep -q $'\tvrlink-sink\t' && audio=vrlink-sink.monitor
+
+filename="$OUTPUT_DIR/vr-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+touch "$PICK_FLAG"
+gpu-screen-recorder -w portal -k auto -f 60 -fm cfr \
+  -fallback-cpu-encoding yes -a "$audio" -ac aac -o "$filename" &>/dev/null &
+pid=$!
+
+while kill -0 $pid 2>/dev/null && [[ ! -f $filename ]]; do sleep 0.2; done
+rm -f "$PICK_FLAG"
+if kill -0 $pid 2>/dev/null; then
+  echo "$filename" >"$RECORDING_FILE"
+  omarchy-shell -q omarchy.indicators refresh
+
+  # La fenêtre filmée disparaît quand SteamVR se ferme ou est tué : sans elle,
+  # gpu-screen-recorder continuerait d'écrire une image figée indéfiniment.
+  # Deux contrôles ratés d'affilée, pour ne pas s'arrêter sur un hoquet de hyprctl.
+  (
+    misses=0
+    while kill -0 $pid 2>/dev/null; do
+      sleep 2
+      if vr_view_open; then
+        misses=0
+      elif ((++misses >= 2)); then
+        kill -0 $pid 2>/dev/null && omarchy screenrecord --stop-recording
+        break
+      fi
+    done
+  ) </dev/null &>/dev/null &
+fi

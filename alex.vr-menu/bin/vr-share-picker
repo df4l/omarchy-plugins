@@ -1,0 +1,30 @@
+#!/bin/bash
+# Picker de partage d'écran pour xdg-desktop-portal-hyprland.
+# Quand vr-record vient de poser son drapeau, sélectionne la fenêtre « VR View »
+# par son titre : la classe seule ne suffit pas, car SteamVR a plusieurs
+# fenêtres « vrmonitor ». Dans tous les autres cas, le picker habituel s'ouvre.
+
+FLAG="${XDG_RUNTIME_DIR:-/tmp}/alex.vr-menu.pick-vr-view"
+
+# Le drapeau ne vaut que pour une seule demande, et seulement s'il est récent :
+# un drapeau oublié ne doit jamais partager la vue VR à une autre application.
+if [[ -f $FLAG ]] && (($(date +%s) - $(stat -c %Y "$FLAG") < 15)); then
+  rm -f "$FLAG"
+  list="${XDPH_WINDOW_SHARING_LIST:-}"
+  while [[ $list == *'[HA>]'* ]]; do
+    entry="${list%%\[HA>\]*}"
+    list="${list#*\[HA>\]}"
+    id="${entry%%\[HC>\]*}"
+    rest="${entry#*\[HC>\]}"
+    title="${rest#*\[HT>\]}"
+    title="${title%%\[HE>\]*}"
+    shopt -s nocasematch
+    if [[ $title =~ ^(VR\ View|Vue\ VR) ]]; then
+      echo "[SELECTION]/window:$id"
+      exit 0
+    fi
+    shopt -u nocasematch
+  done
+fi
+
+exec hyprland-preview-share-picker "$@"

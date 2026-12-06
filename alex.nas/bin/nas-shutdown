@@ -1,0 +1,35 @@
+#!/bin/bash
+# Shut the NAS down over SSH: nas-shutdown <user> <host> <port> [identity-file]
+# A password, if any, comes from $NAS_SSH_PASS (fed to ssh through askpass).
+set -uo pipefail
+
+user="${1:-}" host="${2:-}" port="${3:-22}" key="${4:-}"
+[[ $user =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Utilisateur SSH invalide : '$user'" >&2; exit 2; }
+[[ $host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "Adresse invalide : '$host'" >&2; exit 2; }
+[[ $port =~ ^[0-9]+$ ]] || { echo "Port SSH invalide : '$port'" >&2; exit 2; }
+
+dir="$(cd "$(dirname "$0")" && pwd)"
+
+# Release the NFS share first so the client doesn't hang on a dead server.
+if mountpoint -q /mnt/nas; then
+  sudo -n /usr/local/bin/nas-nfs umount >/dev/null 2>&1 || true
+fi
+
+opts=(-p "$port" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
+[[ -n $key ]] && opts+=(-i "${key/#\~/$HOME}" -o IdentitiesOnly=yes)
+
+if [[ -n ${NAS_SSH_PASS:-} ]]; then
+  export SSH_ASKPASS="$dir/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY="${DISPLAY:-:0}"
+  opts+=(-o NumberOfPasswordPrompts=1)
+else
+  opts+=(-o BatchMode=yes)
+fi
+
+err="$(ssh "${opts[@]}" "$user@$host" "sudo /sbin/shutdown now" </dev/null 2>&1 >/dev/null)"
+code=$?
+# The NAS may drop the connection while going down: that's a success.
+if [[ $code -eq 255 && $err == *"closed by remote host"* ]]; then code=0; fi
+if [[ $code -ne 0 ]]; then
+  echo "${err:-Échec SSH (code $code)}" | grep -v '^Warning: Permanently added' >&2
+fi
+exit $code

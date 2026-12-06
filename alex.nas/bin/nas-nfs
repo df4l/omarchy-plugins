@@ -1,0 +1,30 @@
+#!/bin/bash
+# Mount or unmount the NAS NFS share on /mnt/nas. Installed root-owned in
+# /usr/local/bin and allowed passwordless through /etc/sudoers.d/nas-nfs, so
+# every argument coming from the bar plugin is validated here.
+set -euo pipefail
+
+MOUNTPOINT=/mnt/nas
+
+fail() { echo "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  mount)
+    host="${2:-}"
+    export_path="${3:-}"
+    [[ $host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "Invalid host: $host"
+    [[ $export_path =~ ^/[A-Za-z0-9._/\ -]*$ && $export_path != *..* ]] || fail "Invalid export path: $export_path"
+    command -v mount.nfs >/dev/null || fail "nfs-utils is not installed"
+
+    mkdir -p "$MOUNTPOINT"
+    mountpoint -q "$MOUNTPOINT" && exit 0
+    mount -t nfs -o rw,soft,timeo=50,retrans=2,nosuid,nodev "$host:$export_path" "$MOUNTPOINT"
+    ;;
+  umount)
+    mountpoint -q "$MOUNTPOINT" || exit 0
+    umount "$MOUNTPOINT" 2>/dev/null || fail "Share is busy: close the files or apps using it"
+    ;;
+  *)
+    fail "Usage: nas-nfs mount <host> <export-path> | umount"
+    ;;
+esac

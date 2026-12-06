@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "alex.nas",
+  "name": "NAS",
+  "version": "1.1.0",
+  "author": "alex",
+  "license": "MIT",
+  "description": "NAS reachability, NFS share mounting, Wake-on-LAN power-on and SSH shutdown.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "NAS",
+    "description": "Check if the NAS is up, wake it, shut it down, mount its NFS share and open it in Files.",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "host": "192.168.1.10",
+      "exportPath": "/srv/nfs/share",
+      "refreshIntervalSec": 15,
+      "macAddress": "00:11:22:33:44:55",
+      "wolPort": 9,
+      "sshUser": "",
+      "sshPort": 22,
+      "sshKey": ""
+    },
+    "schema": [
+      {
+        "key": "host",
+        "type": "string",
+        "label": "NAS IP / hostname",
+        "defaultValue": "192.168.1.10"
+      },
+      {
+        "key": "exportPath",
+        "type": "string",
+        "label": "NFS export path",
+        "defaultValue": "/srv/nfs/share"
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 5,
+        "max": 3600,
+        "step": 5,
+        "defaultValue": 15
+      },
+      {
+        "key": "macAddress",
+        "type": "string",
+        "label": "Adresse MAC (Wake-on-LAN)",
+        "defaultValue": "00:11:22:33:44:55"
+      },
+      {
+        "key": "wolPort",
+        "type": "integer",
+        "label": "Port Wake-on-LAN",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 9
+      },
+      {
+        "key": "sshUser",
+        "type": "string",
+        "label": "Utilisateur SSH",
+        "defaultValue": ""
+      },
+      {
+        "key": "sshPort",
+        "type": "integer",
+        "label": "Port SSH",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 22
+      },
+      {
+        "key": "sshKey",
+        "type": "string",
+        "label": "Clé privée SSH (optionnel)",
+        "defaultValue": ""
+      }
+    ]
+  }
+}

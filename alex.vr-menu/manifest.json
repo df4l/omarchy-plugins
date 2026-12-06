@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "alex.vr-menu",
+  "name": "VR Menu",
+  "version": "1.0.0",
+  "author": "alex",
+  "license": "MIT",
+  "description": "Menu VR visible uniquement quand SteamVR tourne : tuer SteamVR, enregistrer la vue VR.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "VR Menu",
+    "description": "Apparait quand SteamVR est lancé. SIGKILL de SteamVR et enregistrement vidéo+son de la vue VR.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
