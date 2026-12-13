@@ -1,7 +1,7 @@
 # NAS (alex.nas)
 
 Widget de barre Omarchy : vérifie si le NAS répond (port NFS 2049), monte
-l'export NFS sur `/mnt/nas`, l'ouvre dans Fichiers (Nautilus), allume le NAS
+l'export NFS sur `/mnt/nas`, l'ouvre dans le gestionnaire de fichiers par défaut (Folio), allume le NAS
 en Wake-on-LAN et l'éteint par SSH.
 
 - Installation système (une fois) : `~/.config/omarchy/plugins/alex.nas/bin/install`

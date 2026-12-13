@@ -122,7 +122,7 @@ Panel {
   function unmountShare() { runAction(["umount"]) }
 
   function openFiles() {
-    Quickshell.execDetached(["nautilus", "--new-window", root.mountPoint])
+    Quickshell.execDetached(["xdg-open", root.mountPoint])
     close()
   }
 
