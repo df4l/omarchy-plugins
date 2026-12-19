@@ -1,30 +1,61 @@
 #!/bin/bash
-# Mount or unmount the NAS NFS share on /mnt/nas. Installed root-owned in
-# /usr/local/bin and allowed passwordless through /etc/sudoers.d/nas-nfs, so
-# every argument coming from the bar plugin is validated here.
+# Mount or unmount the NAS NFS shares, each on /mnt/nas/<name>. Installed
+# root-owned in /usr/local/bin and allowed passwordless through
+# /etc/sudoers.d/nas-nfs, so every argument coming from the bar plugin is
+# validated here.
 set -euo pipefail
 
-MOUNTPOINT=/mnt/nas
+BASE=/mnt/nas
 
 fail() { echo "$*" >&2; exit 1; }
+
+valid_name() {
+  [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != . && $1 != .. ]] || fail "Nom de partage invalide : $1"
+}
 
 case "${1:-}" in
   mount)
     host="${2:-}"
     export_path="${3:-}"
-    [[ $host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "Invalid host: $host"
-    [[ $export_path =~ ^/[A-Za-z0-9._/\ -]*$ && $export_path != *..* ]] || fail "Invalid export path: $export_path"
-    command -v mount.nfs >/dev/null || fail "nfs-utils is not installed"
+    name="${4:-}"
+    [[ $host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "Adresse invalide : $host"
+    [[ $export_path =~ ^/[A-Za-z0-9._/\ -]*$ && $export_path != *..* ]] || fail "Chemin d'export invalide : $export_path"
+    valid_name "$name"
+    command -v mount.nfs >/dev/null || fail "nfs-utils n'est pas installé"
 
-    mkdir -p "$MOUNTPOINT"
-    mountpoint -q "$MOUNTPOINT" && exit 0
-    mount -t nfs -o rw,soft,timeo=50,retrans=2,nosuid,nodev "$host:$export_path" "$MOUNTPOINT"
+    # The single-share layout mounted straight on /mnt/nas: release it first.
+    if mountpoint -q "$BASE"; then
+      umount "$BASE" 2>/dev/null || fail "L'ancien montage $BASE est occupé : fermez les fichiers ouverts"
+    fi
+
+    target="$BASE/$name"
+    mkdir -p "$target"
+    if mountpoint -q "$target"; then
+      current="$(findmnt -n -o SOURCE --mountpoint "$target")"
+      [[ $current == "$host:$export_path" ]] && exit 0
+      fail "$target est déjà utilisé par $current"
+    fi
+    mount -t nfs -o rw,soft,timeo=50,retrans=2,nosuid,nodev "$host:$export_path" "$target"
     ;;
   umount)
-    mountpoint -q "$MOUNTPOINT" || exit 0
-    umount "$MOUNTPOINT" 2>/dev/null || fail "Share is busy: close the files or apps using it"
+    name="${2:-}"
+    valid_name "$name"
+    target="$BASE/$name"
+    if mountpoint -q "$target"; then
+      umount "$target" 2>/dev/null || fail "Partage $name occupé : fermez les fichiers ou applis qui l'utilisent"
+    fi
+    rmdir "$target" 2>/dev/null || true
+    ;;
+  umount-all)
+    status=0
+    # Deepest first, so nested mounts go before their parents.
+    while IFS= read -r target; do
+      umount "$target" 2>/dev/null || { echo "Occupé : $target" >&2; status=1; }
+    done < <(findmnt -rn -o TARGET | grep -E "^$BASE(/|$)" | sort -r)
+    find "$BASE" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
+    exit $status
     ;;
   *)
-    fail "Usage: nas-nfs mount <host> <export-path> | umount"
+    fail "Usage: nas-nfs mount <host> <export-path> <name> | umount <name> | umount-all"
     ;;
 esac

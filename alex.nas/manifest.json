@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "alex.nas",
   "name": "NAS",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "alex",
   "license": "MIT",
-  "description": "NAS reachability, NFS share mounting, Wake-on-LAN power-on and SSH shutdown.",
+  "description": "NAS reachability, mounting of several NFS shares, Wake-on-LAN power-on and SSH shutdown.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,13 +14,15 @@
   },
   "barWidget": {
     "displayName": "NAS",
-    "description": "Check if the NAS is up, wake it, shut it down, mount its NFS share and open it in Files.",
+    "description": "Check if the NAS is up, wake it, shut it down, mount its NFS shares and open them in Files.",
     "category": "Network",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "host": "192.168.1.10",
-      "exportPath": "/srv/nfs/share",
+      "shares": [
+        "/srv/nfs/share"
+      ],
       "refreshIntervalSec": 15,
       "macAddress": "00:11:22:33:44:55",
       "wolPort": 9,
@@ -34,12 +36,6 @@
         "type": "string",
         "label": "NAS IP / hostname",
         "defaultValue": "192.168.1.10"
-      },
-      {
-        "key": "exportPath",
-        "type": "string",
-        "label": "NFS export path",
-        "defaultValue": "/srv/nfs/share"
       },
       {
         "key": "refreshIntervalSec",

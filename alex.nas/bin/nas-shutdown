@@ -10,9 +10,9 @@ user="${1:-}" host="${2:-}" port="${3:-22}" key="${4:-}"
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 
-# Release the NFS share first so the client doesn't hang on a dead server.
-if mountpoint -q /mnt/nas; then
-  sudo -n /usr/local/bin/nas-nfs umount >/dev/null 2>&1 || true
+# Release the NFS shares first so the client doesn't hang on a dead server.
+if findmnt -rn -o TARGET | grep -qE '^/mnt/nas(/|$)'; then
+  sudo -n /usr/local/bin/nas-nfs umount-all >/dev/null 2>&1 || true
 fi
 
 opts=(-p "$port" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
