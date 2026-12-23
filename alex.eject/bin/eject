@@ -1,0 +1,61 @@
+#!/bin/bash
+# Safely remove a whole drive, like Windows' "Safely remove hardware":
+# unmount every mounted filesystem on it (and lock unlocked LUKS volumes),
+# then power the drive off through udisks. On a busy filesystem, prints the
+# programs holding it on stderr and exits 2.
+#
+# Usage: eject /dev/sdX
+
+set -uo pipefail
+
+disk=${1:-}
+if [[ ! $disk =~ ^/dev/[A-Za-z0-9_-]+$ ]] || [[ ! -b $disk ]]; then
+  echo "Invalid device: $disk" >&2
+  exit 1
+fi
+
+holders() {
+  local mp=$1 pids names=() comm
+  pids=$(fuser -m "$mp" 2>/dev/null) || true
+  for pid in $pids; do
+    pid=${pid//[^0-9]/}
+    [[ -n $pid && -r /proc/$pid/comm ]] || continue
+    comm=$(</proc/"$pid"/comm)
+    [[ " ${names[*]} " == *" $comm "* ]] || names+=("$comm")
+  done
+  (IFS=', '; echo "${names[*]}")
+}
+
+sync
+
+# Deepest devices first, so a filesystem inside an unlocked LUKS volume is
+# unmounted before its container is locked.
+mapfile -t devices < <(lsblk -nrpo PATH "$disk" | tac)
+
+for dev in "${devices[@]}"; do
+  mp=$(findmnt -nfo TARGET --source "$dev" 2>/dev/null) || true
+  [[ -n $mp ]] || continue
+  if ! out=$(udisksctl unmount -b "$dev" --no-user-interaction 2>&1); then
+    who=$(holders "$mp")
+    if [[ -n $who ]]; then
+      echo "BUSY $who" >&2
+      exit 2
+    fi
+    echo "${out##*: }" >&2
+    exit 1
+  fi
+done
+
+for dev in "${devices[@]}"; do
+  if [[ $(lsblk -ndro FSTYPE "$dev" 2>/dev/null) == crypto_LUKS ]] && [[ -n $(lsblk -nrpo PATH "$dev" | sed 1d) ]]; then
+    udisksctl lock -b "$dev" --no-user-interaction >/dev/null 2>&1 || true
+  fi
+done
+
+if ! out=$(udisksctl power-off -b "$disk" --no-user-interaction 2>&1); then
+  # Some enclosures refuse power-off; everything is unmounted and synced, so
+  # the drive can still be unplugged safely.
+  echo "UNMOUNTED_ONLY ${out##*: }"
+  exit 0
+fi
+echo "POWERED_OFF"
