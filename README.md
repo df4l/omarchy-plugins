@@ -7,6 +7,7 @@ Mes plugins pour le shell [Omarchy](https://omarchy.org) (QML / Quickshell).
 | [`alex.accents`](alex.accents) | overlay | Chercher et taper les caractères spéciaux français (é, Ç, œ, «…), sur le modèle du sélecteur d'emojis. |
 | [`alex.eject`](alex.eject) | widget de barre | Visible quand un disque externe est branché : monter, démonter, éjecter en toute sécurité (comme Windows). |
 | [`alex.nas`](alex.nas) | widget de barre | État du NAS, montage NFS, allumage Wake-on-LAN, extinction par SSH. |
+| [`alex.print`](alex.print) | widget de barre | Visible quand un document s'imprime : voir la file, suspendre, reprendre, annuler (comme Windows). |
 | [`alex.vr-menu`](alex.vr-menu) | widget de barre | Visible quand SteamVR tourne : tuer SteamVR, enregistrer la vue VR (image + son). |
 | [`alex.workspaces`](alex.workspaces) | widget de barre | Variante du widget `omarchy.workspaces` : numéros de workspaces avec les icônes des fenêtres, groupés par écran. |
 

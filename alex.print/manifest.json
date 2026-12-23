@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "alex.print",
+  "name": "Print queue",
+  "version": "1.0.0",
+  "author": "alex",
+  "license": "MIT",
+  "description": "The Windows print queue icon for the bar: shows up while documents are printing, and pauses, resumes or cancels them through CUPS.",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": { "service": "Service.qml", "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Print queue",
+    "description": "Shows up while documents are printing, and lists, pauses or cancels them.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

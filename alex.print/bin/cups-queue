@@ -1,0 +1,265 @@
+#!/usr/bin/python3
+"""CUPS print queue helper for the alex.print Omarchy plugin.
+
+  cups-queue watch             one JSON line now, then one per queue change
+  cups-queue cancel <job>      cancel a job
+  cups-queue cancel-all        cancel all of the user's own jobs
+  cups-queue hold <job>        keep a waiting job from printing
+  cups-queue release <job>     let a held job print
+  cups-queue pause <printer>   stop a printer's queue
+  cups-queue resume <printer>  start it again
+
+`watch` subscribes to CUPS events, which cupsd's own notifier broadcasts on the
+system D-Bus, so nothing polls. The broadcasts only say when to look: what is
+shown is always read back from cupsd.
+"""
+
+import json
+import signal
+import sys
+
+try:
+    import cups
+except ImportError:
+    print("python-pycups is not installed", file=sys.stderr)
+    sys.exit(3)
+
+MAX_JOBS = 50
+LEASE = 900  # seconds; a killed watcher's subscription is gone after this
+HEARTBEAT = 300
+EVENTS = [
+    "job-created", "job-completed", "job-stopped", "job-state-changed", "job-progress",
+    "printer-state-changed", "printer-stopped", "printer-added", "printer-deleted",
+]
+JOB_ATTRIBUTES = [
+    "job-id", "job-name", "job-originating-user-name", "job-state", "job-printer-uri",
+    "job-k-octets", "job-impressions-completed", "time-at-creation",
+]
+
+
+def connect():
+    # Never prompt: without a password callback libcups would read the terminal.
+    cups.setPasswordCB(lambda prompt: "")
+    return cups.Connection()
+
+
+def clean(value, limit=200):
+    text = "".join(c if c.isprintable() else " " for c in str(value or ""))
+    return " ".join(text.split())[:limit]
+
+
+def reasons(value):
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return [clean(v, 80) for v in values if v and v != "none"][:16]
+
+
+def number(value):
+    return value if isinstance(value, int) else 0
+
+
+def read_queue(conn):
+    # cupsd hides names and owners unless the request is for one's own jobs, so
+    # ask for everybody's, then fill in the user's.
+    jobs = conn.getJobs(which_jobs="not-completed", my_jobs=False,
+                        limit=MAX_JOBS, requested_attributes=JOB_ATTRIBUTES)
+    mine = conn.getJobs(which_jobs="not-completed", my_jobs=True,
+                        limit=MAX_JOBS, requested_attributes=JOB_ATTRIBUTES)
+    out = []
+    used = set()
+    for job_id in sorted(set(jobs) | set(mine))[:MAX_JOBS]:
+        job = {**jobs.get(job_id, {}), **mine.get(job_id, {})}
+        printer = str(job.get("job-printer-uri", "")).rsplit("/", 1)[-1]
+        used.add(printer)
+        out.append({
+            "id": job_id,
+            "name": clean(job.get("job-name")),
+            "mine": job_id in mine,
+            "printer": clean(printer, 128),
+            "state": number(job.get("job-state")),
+            "kbytes": number(job.get("job-k-octets")),
+            "pages": number(job.get("job-impressions-completed")),
+            "created": number(job.get("time-at-creation")),
+        })
+    printers = []
+    if used:
+        for name, printer in conn.getPrinters().items():
+            if name in used:
+                printers.append({
+                    "name": clean(name, 128),
+                    "label": clean(printer.get("printer-info") or name, 80).replace("_", " "),
+                    "state": number(printer.get("printer-state")),
+                    "reasons": reasons(printer.get("printer-state-reasons")),
+                })
+    return {"jobs": out, "printers": printers}
+
+
+def read_finished(conn, job_ids, names):
+    """The user's own jobs among these that printed (9) or failed (8)."""
+    if not job_ids:
+        return []
+    # Newest first, whatever first_job_id says, so the limit keeps these.
+    found = conn.getJobs(which_jobs="completed", my_jobs=True, first_job_id=min(job_ids),
+                         limit=MAX_JOBS, requested_attributes=JOB_ATTRIBUTES)
+    out = []
+    for job_id in sorted(job_ids):
+        job = found.get(job_id, {})
+        if job.get("job-state") in (8, 9):
+            # cupsd can leave out the name of a job it has unloaded.
+            name = clean(job.get("job-name")) or names.get(job_id, "")
+            out.append({"id": job_id, "name": name, "state": job["job-state"]})
+    return out
+
+
+def watch():
+    try:
+        import dbus
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+    except ImportError as error:
+        print(f"missing Python module: {error.name}", file=sys.stderr)
+        sys.exit(3)
+
+    loop = GLib.MainLoop()
+    current = {"subscription": None, "pending": 0, "last": None}
+    completed = set()
+    names = {}  # of the jobs last seen in the queue
+
+    def subscribe():
+        """Renew the subscription, or make one if it lapsed."""
+        conn = connect()
+        if current["subscription"] is not None:
+            try:
+                conn.renewSubscription(current["subscription"], LEASE)
+                return
+            except cups.IPPError:
+                current["subscription"] = None
+        current["subscription"] = conn.createSubscription(
+            "/", events=EVENTS, recipient_uri="dbus://", lease_duration=LEASE)
+
+    def refresh():
+        current["pending"] = 0
+        done = set(completed)
+        completed.clear()
+        try:
+            conn = connect()
+            state = {"ok": True, **read_queue(conn)}
+            finished = read_finished(conn, done, names)
+            names.clear()
+            names.update((job["id"], job["name"]) for job in state["jobs"])
+        except (RuntimeError, cups.IPPError, cups.HTTPError):
+            # cupsd is stopped: nothing is printing. The heartbeat tries again.
+            state, finished = {"ok": False, "jobs": [], "printers": []}, []
+        if state != current["last"] or finished:
+            current["last"] = state
+            try:
+                print(json.dumps({**state, "finished": finished}), flush=True)
+            except BrokenPipeError:
+                loop.quit()
+        return False
+
+    def schedule():
+        if not current["pending"]:
+            current["pending"] = GLib.timeout_add(150, refresh)
+
+    def heartbeat():
+        try:
+            subscribe()
+        except (RuntimeError, cups.IPPError, cups.HTTPError):
+            current["subscription"] = None
+        schedule()
+        return True
+
+    def on_event(*args, member=None):
+        if member == "JobCompleted" and len(args) > 6:
+            try:
+                completed.add(int(args[6]))
+            except ValueError:
+                pass
+        schedule()
+
+    def on_sleep(sleeping):
+        # The lease runs out during a suspend, while the heartbeat stands still.
+        if not sleeping:
+            heartbeat()
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    bus.add_signal_receiver(on_event, dbus_interface="org.cups.cupsd.Notifier", member_keyword="member")
+    bus.add_signal_receiver(on_sleep, dbus_interface="org.freedesktop.login1.Manager",
+                            signal_name="PrepareForSleep")
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: loop.quit())
+
+    heartbeat()
+    GLib.timeout_add_seconds(HEARTBEAT, heartbeat)
+    loop.run()
+
+    if current["subscription"] is not None:
+        try:
+            connect().cancelSubscription(current["subscription"])
+        except (RuntimeError, cups.IPPError, cups.HTTPError):
+            pass
+
+
+def set_enabled(conn, printer, enabled):
+    try:
+        (conn.enablePrinter if enabled else conn.disablePrinter)(printer)
+        return
+    except cups.IPPError as error:
+        if error.args[0] not in (cups.IPP_FORBIDDEN, cups.IPP_NOT_AUTHORIZED, cups.IPP_NOT_AUTHENTICATED):
+            raise
+    # cupsd keeps this for administrators: cups-pk-helper does it once polkit
+    # has asked for the password.
+    import dbus
+    try:
+        helper = dbus.Interface(
+            dbus.SystemBus().get_object("org.opensuse.CupsPkHelper.Mechanism", "/"),
+            "org.opensuse.CupsPkHelper.Mechanism")
+        message = helper.PrinterSetEnabled(printer, enabled, timeout=180)
+    except dbus.DBusException as error:
+        raise RuntimeError(error.get_dbus_message() or error.get_dbus_name())
+    if message:
+        raise RuntimeError(str(message))
+
+
+def act(action, target):
+    conn = connect()
+    if action == "cancel":
+        conn.cancelJob(int(target))
+    elif action == "cancel-all":
+        for job_id in conn.getJobs(which_jobs="not-completed", my_jobs=True):
+            conn.cancelJob(job_id)
+    elif action == "hold":
+        conn.setJobHoldUntil(int(target), "indefinite")
+    elif action == "release":
+        conn.setJobHoldUntil(int(target), "no-hold")
+    elif action == "pause":
+        set_enabled(conn, target, False)
+    elif action == "resume":
+        set_enabled(conn, target, True)
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["watch"]:
+        watch()
+    elif args == ["cancel-all"]:
+        act("cancel-all", None)
+    elif len(args) == 2 and args[0] in ("cancel", "hold", "release") and args[1].isdigit():
+        act(*args)
+    elif len(args) == 2 and args[0] in ("pause", "resume"):
+        act(*args)
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except cups.IPPError as error:
+        print(clean(error.args[-1]), file=sys.stderr)
+        sys.exit(1)
+    except (RuntimeError, cups.HTTPError) as error:
+        print(clean(error) or "CUPS is not running", file=sys.stderr)
+        sys.exit(1)
